@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OPENCODE://REVIEW · GitLab MR 自动评审控制台</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown-dark.min.css" />
+  <style>
+    :root {
+      --bg: #04070b;
+      --panel: #070d13;
+      --panel-deep: #020509;
+      --line: rgba(125, 180, 205, 0.13);
+      --line-strong: rgba(125, 180, 205, 0.28);
+      --txt: #c7d6e2;
+      --dim: #58708233;
+      --txt-dim: #5d7488;
+      --faint: #38505f;
+      --acc: #2de3a7;
+      --acc-dark: #0a1512;
+      --cyan: #4dd7fa;
+      --amber: #f5b451;
+      --red: #ff6b6b;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { color-scheme: dark; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--txt);
+      font-family: var(--mono);
+      font-size: 14px;
+      height: 100%; overflow: hidden;
+    }
+    body::before {
+      content: '';
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image:
+        linear-gradient(rgba(77, 215, 250, 0.028) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(77, 215, 250, 0.028) 1px, transparent 1px);
+      background-size: 46px 46px;
+    }
+    ::selection { background: rgba(45, 227, 167, 0.28); }
+    #app { height: 100%; }
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    ::-webkit-scrollbar-thumb { background: #142430; border-radius: 0; }
+    ::-webkit-scrollbar-thumb:hover { background: #1d3345; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    .wrap {
+      position: relative; z-index: 1;
+      max-width: 1440px; margin: 0 auto;
+      height: 100%;
+      display: flex; flex-direction: column;
+      padding: 0 20px;
+    }
+
+    /* ── topbar ─────────────────────────── */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 15px 2px 14px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark {
+      width: 30px; height: 30px; border: 1px solid var(--acc);
+      display: grid; place-items: center; color: var(--acc);
+      font-weight: 700; font-size: 14px;
+      box-shadow: inset 0 0 10px rgba(45, 227, 167, 0.18);
+    }
+    .brand-name { font-size: 17px; font-weight: 700; letter-spacing: 0.12em; }
+    .brand-name span { color: var(--acc); }
+    .brand-sub { font-size: 11px; letter-spacing: 0.24em; color: var(--faint); margin-top: 3px; }
+    .top-meta { display: flex; align-items: center; gap: 20px; font-size: 12px; color: var(--txt-dim); letter-spacing: 0.08em; }
+    .top-meta b { color: var(--txt); font-weight: 600; }
+    .led { display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 0; }
+    .led.live { background: var(--acc); box-shadow: 0 0 7px rgba(45, 227, 167, 0.9); }
+    .led.demo { background: var(--amber); box-shadow: 0 0 7px rgba(245, 180, 81, 0.8); }
+
+    /* ── layout 与自适应 ────────────────── */
+    .layout {
+      flex: 1; min-height: 0;
+      display: grid;
+      grid-template-columns: 408px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      gap: 20px;
+    }
+    .col-left { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .right-col {
+      min-height: 0; min-width: 0;
+      overflow-y: auto; overscroll-behavior: contain;
+      padding-bottom: 10px;
+    }
+    /* ── 流水线总进度条 ─────────────────── */
+    .progress-wrap { height: 3px; background: rgba(125, 180, 205, 0.1); overflow: hidden; }
+    .progress-fill {
+      height: 100%; width: 0;
+      background: var(--acc);
+      box-shadow: 0 0 8px rgba(45, 227, 167, 0.85);
+      transition: width .5s ease;
+    }
+
+    /* ── 最近评审历史 ───────────────────── */
+    .link-clear {
+      background: none; border: none; cursor: pointer;
+      color: var(--faint); font-family: var(--mono);
+      font-size: 11px; letter-spacing: 0.12em;
+    }
+    .link-clear:hover { color: var(--red); }
+    .hist-list { max-height: 320px; overflow-y: auto; }
+    .hist-item { padding: 11px 15px; border-bottom: 1px dashed rgba(125, 180, 205, 0.08); cursor: pointer; transition: background .12s; }
+    .hist-item:hover { background: rgba(45, 227, 167, 0.05); }
+    .hist-item:last-child { border-bottom: none; }
+    .hist-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); margin-bottom: 4px; }
+    .hist-iid { color: var(--cyan); }
+    .hist-title { font-size: 12.5px; color: #a9bccb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hist-empty { padding: 18px 15px 20px; font-size: 12.5px; color: var(--faint); line-height: 2; }
+
+    /* ── 空状态增强 ─────────────────────── */
+    .idle-box {
+      border: 1px dashed var(--line-strong);
+      padding: 48px 24px; text-align: center;
+      color: var(--txt-dim); font-size: 13.5px; letter-spacing: 0.08em; line-height: 2;
+    }
+    .idle-deco { font-size: 13px; color: #22394c; letter-spacing: 3px; margin-bottom: 16px; user-select: none; }
+    .prompt { color: var(--acc); opacity: .8; }
+    .idle-feats { margin-top: 20px; display: inline-block; text-align: left; }
+    .idle-feats div { font-size: 12.5px; line-height: 2.3; color: var(--txt-dim); }
+    .idle-feats b { color: var(--acc); font-weight: 600; margin-right: 10px; }
+    footer { flex-shrink: 0; }
+
+    @media (max-width: 1120px) {
+      .layout { grid-template-columns: 356px minmax(0, 1fr); }
+    }
+    @media (max-width: 960px) {
+      html, body { height: auto; overflow: auto; }
+      .wrap { display: block; height: auto; padding: 0 14px 36px; }
+      .layout { grid-template-columns: 1fr; grid-template-rows: none; gap: 13px; }
+      .col-left, .right-col { overflow: visible; }
+      .panel-head { font-size: 10.5px; letter-spacing: 0.16em; }
+    }
+    @media (max-width: 640px) {
+      body { font-size: 12.5px; }
+      .wrap { padding: 0 12px 44px; }
+      .topbar { padding: 12px 0; margin-bottom: 14px; }
+      .brand-mark { width: 26px; height: 26px; font-size: 12px; }
+      .brand-name { font-size: 13px; letter-spacing: 0.08em; }
+      .brand-sub { font-size: 9px; letter-spacing: 0.14em; }
+      .top-meta { gap: 8px 14px; font-size: 10px; flex-wrap: wrap; }
+      .layout { gap: 13px; }
+      .run-btn { margin: 13px 14px; letter-spacing: 0.16em; }
+      .run-btn kbd { display: none; }
+      .step { grid-template-columns: 22px 68px minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px; }
+      .step .name { font-size: 12px; }
+      .step .detail { font-size: 10.5px; }
+      .mr-bar { padding: 11px 12px; }
+      .stat-chips { padding: 9px 12px 12px; }
+      .file-list { max-height: 132px; }
+      .markdown-body { padding: 4px 14px 20px; font-size: 13px; }
+      .idle-box { padding: 26px 12px; font-size: 12px; line-height: 2; }
+      footer { font-size: 10px; }
+    }
+    @media (min-width: 1680px) {
+      .wrap { max-width: 1440px; }
+    }
+
+    /* ── panels ─────────────────────────── */
+    .panel {
+      position: relative;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      margin-bottom: 18px;
+    }
+    .panel::before, .panel::after {
+      content: ''; position: absolute; width: 9px; height: 9px; pointer-events: none;
+    }
+    .panel::before { top: -1px; left: -1px; border-top: 1px solid var(--acc); border-left: 1px solid var(--acc); opacity: .65; }
+    .panel::after { bottom: -1px; right: -1px; border-bottom: 1px solid var(--acc); border-right: 1px solid var(--acc); opacity: .65; }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 15px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px; letter-spacing: 0.2em; color: var(--txt-dim);
+    }
+    .panel-head .hl { color: var(--acc); }
+
+    /* ── left：target ───────────────────── */
+    .field-label { font-size: 11px; letter-spacing: 0.2em; color: var(--faint); padding: 16px 15px 9px; }
+    .url-box { padding: 0 15px; }
+    input.mr-input {
+      width: 100%; background: var(--panel-deep);
+      border: 1px solid var(--line-strong);
+      color: var(--txt); font-family: var(--mono); font-size: 13.5px;
+      padding: 14px 13px; outline: none;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    input.mr-input:focus { border-color: rgba(45, 227, 167, 0.7); box-shadow: 0 0 0 2px rgba(45, 227, 167, 0.14); }
+    input.mr-input::placeholder { color: #33475a; }
+    .fmt-hint { padding: 10px 2px 0; font-size: 12px; color: var(--faint); line-height: 1.8; }
+    .fmt-hint code { color: var(--txt-dim); }
+    .example-link { color: var(--cyan); cursor: pointer; }
+    .example-link:hover { text-decoration: underline; }
+    .run-btn {
+      display: block; width: calc(100% - 30px); margin: 18px 15px;
+      padding: 15px; cursor: pointer;
+      background: var(--acc-dark);
+      border: 1px solid rgba(45, 227, 167, 0.55);
+      color: var(--acc);
+      font-family: var(--mono); font-size: 15px; font-weight: 700;
+      letter-spacing: 0.22em; text-transform: uppercase;
+      transition: background .15s, color .15s;
+    }
+    .run-btn:hover:not(:disabled) { background: var(--acc); color: #03130c; }
+    .run-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .run-btn kbd {
+      float: right; font-family: inherit; font-size: 11px; font-weight: 400;
+      border: 1px solid currentColor; padding: 1px 7px; opacity: .6; letter-spacing: 0;
+    }
+    .meta-table { border-top: 1px dashed var(--line); }
+    .meta-row {
+      display: grid; grid-template-columns: 92px 1fr;
+      padding: 10px 15px; font-size: 12.5px;
+      border-bottom: 1px dashed rgba(125, 180, 205, 0.07);
+    }
+    .meta-row:last-child { border-bottom: none; }
+    .meta-row .k { color: var(--faint); letter-spacing: 0.14em; }
+    .meta-row .v { color: var(--txt-dim); word-break: break-all; }
+    .meta-row .v.on { color: var(--acc); }
+    .notes ul { list-style: none; padding: 13px 15px 15px; }
+    .notes li { font-size: 12.5px; color: var(--txt-dim); line-height: 2; padding-left: 17px; position: relative; }
+    .notes li::before { content: '>'; position: absolute; left: 0; color: var(--acc); opacity: .7; }
+
+    /* ── right：pipeline ────────────────── */
+    .right-col { position: relative; min-width: 0; }
+    .scanbar {
+      position: sticky; top: 0; z-index: 5;
+      height: 2px; width: 110px; margin-bottom: -2px;
+      background: rgba(45, 227, 167, 0.75);
+      animation: scan 2.4s linear infinite;
+    }
+    @keyframes scan { 0% { left: -120px; } 100% { left: 100%; } }
+
+    .badge {
+      font-size: 11px; letter-spacing: 0.18em; padding: 3px 11px; border: 1px solid;
+    }
+    .badge.idle { color: var(--faint); border-color: var(--line-strong); }
+    .badge.running { color: var(--amber); border-color: rgba(245, 180, 81, 0.5); animation: blink 1.2s step-end infinite; }
+    .badge.ok { color: var(--acc); border-color: rgba(45, 227, 167, 0.5); }
+    .badge.fail { color: var(--red); border-color: rgba(255, 107, 107, 0.5); }
+    @keyframes blink { 50% { opacity: 0.45; } }
+
+    .steps { padding: 4px 0; }
+    .step {
+      display: grid; grid-template-columns: 38px 92px minmax(0, 1fr) auto;
+      gap: 12px; align-items: baseline;
+      padding: 13px 16px;
+      border-bottom: 1px dashed rgba(125, 180, 205, 0.09);
+    }
+    .step:last-child { border-bottom: none; }
+    .step .idx { font-size: 12px; color: var(--faint); }
+    .step .code { font-size: 12.5px; letter-spacing: 0.06em; color: var(--txt-dim); white-space: nowrap; }
+    .step.active .code { color: var(--acc); }
+    .step.done .code { color: var(--txt); }
+    .step.error .code { color: var(--red); }
+    .step .name-wrap { min-width: 0; }
+    .step .name { font-size: 14px; color: var(--txt-dim); }
+    .step.active .name, .step.done .name { color: var(--txt); }
+    .step.error .name { color: var(--red); }
+    .step .detail { font-size: 12px; color: var(--faint); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .step.active .detail { color: var(--txt-dim); }
+    .step .right { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--faint); }
+    .sq { width: 9px; height: 9px; flex-shrink: 0; }
+    .sq.pending { border: 1px solid var(--faint); }
+    .sq.active { background: var(--acc); box-shadow: 0 0 8px rgba(45, 227, 167, 0.95); animation: pulse 1s ease-in-out infinite; }
+    .sq.done { background: var(--acc); opacity: 0.85; }
+    .sq.error { background: var(--red); box-shadow: 0 0 8px rgba(255, 107, 107, 0.9); }
+    @keyframes pulse { 50% { opacity: 0.25; } }
+
+    /* ── live log ───────────────────────── */
+    .term {
+      height: clamp(210px, 36vh, 330px);
+      overflow-y: auto;
+      background: var(--panel-deep);
+      padding: 13px 15px;
+      font-size: 13px; line-height: 1.85;
+    }
+    .log-line { display: flex; gap: 12px; }
+    .log-line .t { color: #2c4254; flex-shrink: 0; user-select: none; }
+    .log-line .m { color: #93aabb; word-break: break-all; white-space: pre-wrap; }
+    .log-line.sys .m { color: var(--acc); opacity: 0.9; }
+    .log-line.warn .m { color: var(--amber); }
+    .log-line.err .m { color: var(--red); }
+    .caret { display: inline-block; color: var(--acc); animation: blink 1s step-end infinite; }
+
+    /* ── mr info ────────────────────────── */
+    .mr-bar { padding: 12px 16px; }
+    .mr-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .iid-tag { color: var(--cyan); border: 1px solid rgba(77, 215, 250, 0.4); padding: 2px 9px; font-size: 12px; }
+    .mr-title { font-size: 15px; font-weight: 700; color: var(--txt); word-break: break-word; }
+    .mr-sub-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--txt-dim); }
+    .branch-tag { font-size: 12px; background: #0a1620; border: 1px solid var(--line-strong); color: #8fb8cf; padding: 3px 10px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sep { color: var(--faint); }
+    .a-link { color: var(--cyan); font-size: 11.5px; text-decoration: none; margin-left: auto; }
+    .a-link:hover { text-decoration: underline; }
+    .file-list { border-top: 1px dashed var(--line); max-height: 168px; overflow-y: auto; }
+    .file-row {
+      display: flex; gap: 12px; padding: 7px 16px;
+      font-size: 12.5px; border-bottom: 1px dashed rgba(125, 180, 205, 0.06);
+      transition: background .12s;
+    }
+    .file-row:hover { background: rgba(45, 227, 167, 0.04); }
+    .file-row:last-child { border-bottom: none; }
+    .file-row .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9db4c4; }
+    .file-row .add { color: var(--acc); }
+    .file-row .del { color: var(--red); }
+    .stat-chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 16px 13px; }
+    .chip { font-size: 12px; border: 1px solid var(--line-strong); padding: 3px 11px; color: var(--txt-dim); }
+    .chip.add { color: var(--acc); border-color: rgba(45, 227, 167, 0.35); }
+    .chip.del { color: var(--red); border-color: rgba(255, 107, 107, 0.35); }
+    .chip.warn { color: var(--amber); border-color: rgba(245, 180, 81, 0.4); }
+
+    /* ── report ─────────────────────────── */
+    .copy-btn {
+      background: none; cursor: pointer;
+      border: 1px solid var(--line-strong); color: var(--txt-dim);
+      font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em;
+      padding: 4px 12px;
+    }
+    .copy-btn:hover { color: var(--acc); border-color: rgba(45, 227, 167, 0.5); }
+    .markdown-body {
+      background: transparent; color: var(--txt);
+      font-size: 14.5px; line-height: 1.85;
+      padding: 8px 24px 26px;
+    }
+    .markdown-body h1, .markdown-body h2 { border-bottom: 1px solid var(--line); padding-bottom: .35em; }
+    .markdown-body h2 { font-size: 1.25em; margin-top: 1.7em; }
+    .markdown-body h3 { font-size: 1.08em; margin-top: 1.5em; }
+    .markdown-body code { background: rgba(125, 180, 205, 0.13); border-radius: 0; padding: .15em .4em; font-size: 88%; }
+    .markdown-body pre { background: #01060a !important; border: 1px solid var(--line); border-radius: 0; }
+    .markdown-body pre code { background: transparent; padding: 13px 15px; display: block; }
+    .markdown-body blockquote { border-left: 2px solid var(--acc); background: rgba(45, 227, 167, 0.05); border-radius: 0; padding: 8px 14px; color: var(--txt-dim); }
+    .markdown-body table { display: table; width: 100%; }
+
+    /* ── states ─────────────────────────── */
+    .err-banner {
+      border: 1px solid rgba(255, 107, 107, 0.45);
+      background: rgba(255, 107, 107, 0.06);
+      color: #ffb3b3; font-size: 13.5px; line-height: 1.7;
+      padding: 13px 17px; margin-bottom: 18px; word-break: break-all;
+    }
+    .err-banner b { color: var(--red); letter-spacing: 0.16em; margin-right: 10px; }
+    .idle-box {
+      border: 1px dashed var(--line-strong);
+      padding: 42px 20px; text-align: center;
+      color: var(--faint); font-size: 12.5px; letter-spacing: 0.1em; line-height: 2.2;
+    }
+    .idle-box .prompt { color: var(--acc); opacity: .75; }
+    footer { text-align: center; color: #26394a; font-size: 12px; letter-spacing: 0.14em; padding: 13px 0; border-top: 1px solid var(--line); margin-top: 14px; }
+    footer b { color: #3c566b; font-weight: 600; }
+    .toast {
+      position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%);
+      background: #0b141c; border: 1px solid rgba(45, 227, 167, 0.55);
+      color: var(--acc); font-size: 12px; letter-spacing: 0.1em;
+      padding: 10px 22px; z-index: 99;
+    }
+    .fade-enter-active { transition: opacity .3s, transform .3s; }
+    .fade-enter-from { opacity: 0; transform: translateY(8px); }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div class="wrap">
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">▚</div>
+        <div>
+          <div class="brand-name">OPENCODE<span>://</span>REVIEW</div>
+          <div class="brand-sub">GITLAB MR 自动代码评审控制台</div>
+        </div>
+      </div>
+      <div class="top-meta">
+        <span><i class="led" :class="cfg.mock ? 'demo' : 'live'"></i>GITLAB [<b>{{ cfg.mock ? '演示' : '已连接' }}</b>]</span>
+        <span>模型 <b>{{ cfg.model === 'auto' ? '自动' : cfg.model }}</b></span>
+        <span>超时 <b>{{ Math.round(cfg.timeoutMs / 1000) }}s</b></span>
+      </div>
+    </header>
+
+    <div class="layout">
+
+      <!-- ══ 左栏：目标输入 ══ -->
+      <aside class="col-left">
+        <section class="panel">
+          <div class="panel-head"><span><span class="hl">//</span> 目标</span><span>MR 链接</span></div>
+          <div class="field-label">粘贴 Merge Request 链接</div>
+          <div class="url-box">
+            <input
+              class="mr-input"
+              type="text"
+              v-model.trim="mrUrl"
+              @keyup.enter="startReview"
+              placeholder="https://gitlab.example.com/group/project/-/merge_requests/123"
+              spellcheck="false"
+              :disabled="running"
+            />
+            <div class="fmt-hint">
+              支持多级子群组：<code>grp/sub/proj/-/merge_requests/:id</code><br />
+              没有链接？<span class="example-link" @click="fillExample">填入示例 →</span>
+            </div>
+          </div>
+          <button class="run-btn" :disabled="running || !mrUrl" @click="startReview">
+            {{ running ? '评审中…' : '执行评审' }} <kbd v-if="!running">⏎ 回车</kbd>
+          </button>
+          <div class="meta-table">
+            <div class="meta-row"><span class="k">引擎</span><span class="v on">opencode CLI（本机）</span></div>
+            <div class="meta-row"><span class="k">模式</span><span class="v" :class="{ on: !cfg.mock }">{{ cfg.mock ? '演示 — 未配置 GITLAB_TOKEN' : '在线 — 真实 GitLab API' }}</span></div>
+            <div class="meta-row"><span class="k">输出</span><span class="v">页面展示（不回写 GitLab）</span></div>
+          </div>
+        </section>
+
+        <section class="panel notes">
+          <div class="panel-head"><span><span class="hl">//</span> 说明</span></div>
+          <ul>
+            <li>后端自动调用 GitLab API 拉取 MR 元信息与 unified diff</li>
+            <li>Diff 超大时按 160KB 截断，避免超出模型上下文</li>
+            <li>评审由本机 opencode 执行，进度实时回传本页面</li>
+            <li>配置方法见项目根目录 <b>.env.example</b></li>
+          </ul>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span><span class="hl">//</span> 最近评审</span>
+            <button v-if="history.length" class="link-clear" @click="clearHistory">清空</button>
+          </div>
+          <div v-if="history.length" class="hist-list">
+            <div v-for="h in history" :key="h.url" class="hist-item" :title="h.url" @click="rerun(h)">
+              <div class="hist-top"><span class="hist-iid">MR !{{ h.iid }}</span><span>{{ h.time }}</span></div>
+              <div class="hist-title">{{ h.title || h.url }}</div>
+            </div>
+          </div>
+          <div v-else class="hist-empty">暂无评审记录<br />执行过的 MR 会出现在这里，点击可快速重跑</div>
+        </section>
+      </aside>
+
+      <!-- ══ 右栏：流程动态展示 ══ -->
+      <section class="right-col" ref="rightEl">
+        <div v-if="running" class="scanbar"></div>
+
+        <transition name="fade">
+          <div v-if="error" class="err-banner"><b>错误</b>{{ error }}</div>
+        </transition>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span><span class="hl">//</span> 流水线</span>
+            <span style="display:flex;gap:14px;align-items:center;">
+              <span v-if="running" style="letter-spacing:.1em;">{{ elapsedText }}</span>
+              <span v-else style="letter-spacing:.1em;color:var(--faint);">{{ progressPct }}%</span>
+              <span class="badge" :class="statusBadge">{{ statusText }}</span>
+            </span>
+          </div>
+          <div class="progress-wrap"><div class="progress-fill" :style="{ width: progressPct + '%' }"></div></div>
+          <div class="steps">
+            <div v-for="(s, i) in steps" :key="s.id" class="step" :class="s.status">
+              <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
+              <span class="code">{{ s.label }}</span>
+              <span class="name-wrap">
+                <div class="name">{{ s.name }}</div>
+                <div class="detail">
+                  {{ s.id === 'analyze' && s.status === 'active' && analyzeSec ? `${s.detail || ''} ${analyzeSec}s` : s.detail || '—' }}
+                </div>
+              </span>
+              <span class="right">
+                <span v-if="s.ms != null" class="ms">{{ (s.ms / 1000).toFixed(1) }}s</span>
+                <i class="sq" :class="s.status"></i>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <transition name="fade">
+          <section v-if="mrInfo" class="panel">
+            <div class="panel-head"><span><span class="hl">//</span> MR 信息</span><span>{{ stateCn }}</span></div>
+            <div class="mr-bar">
+              <div class="mr-title-row">
+                <span class="iid-tag">!{{ mrInfo.iid }}</span>
+                <span class="mr-title">{{ mrInfo.title }}</span>
+              </div>
+              <div class="mr-sub-row">
+                <span class="branch-tag" :title="mrInfo.sourceBranch">{{ mrInfo.sourceBranch }}</span>
+                <span class="sep">→</span>
+                <span class="branch-tag" :title="mrInfo.targetBranch">{{ mrInfo.targetBranch }}</span>
+                <span class="sep">·</span>
+                <span>@ {{ mrInfo.author }}</span>
+                <a class="a-link" :href="mrInfo.webUrl" target="_blank" rel="noopener">在 GitLab 中打开 ↗</a>
+              </div>
+            </div>
+            <template v-if="fileData">
+              <div class="stat-chips">
+                <span class="chip">{{ fileData.stats.filesChanged }} 个文件</span>
+                <span class="chip add">+{{ fileData.stats.additions }} 行</span>
+                <span class="chip del">-{{ fileData.stats.deletions }} 行</span>
+                <span v-if="fileData.stats.truncated" class="chip warn">已截断{{ fileData.stats.skippedFiles ? `（跳过 ${fileData.stats.skippedFiles} 个）` : '' }}</span>
+              </div>
+              <div class="file-list">
+                <div v-for="f in fileData.files" :key="f.path" class="file-row">
+                  <span class="p" :title="f.path">{{ f.path }}</span>
+                  <span class="add">+{{ f.additions }}</span>
+                  <span class="del">-{{ f.deletions }}</span>
+                </div>
+              </div>
+            </template>
+          </section>
+        </transition>
+
+        <transition name="fade">
+          <section v-if="logs.length || running" class="panel">
+            <div class="panel-head"><span><span class="hl">//</span> 实时日志</span><span>{{ logs.length }} 条</span></div>
+            <div class="term" ref="termEl">
+              <div v-for="(l, i) in logs" :key="i" class="log-line" :class="l.type">
+                <span class="t">[{{ l.time }}]</span>
+                <span class="m">{{ l.text }}</span>
+              </div>
+              <div v-if="running" class="log-line"><span class="t">&nbsp;</span><span class="caret">▊</span></div>
+            </div>
+          </section>
+        </transition>
+
+        <transition name="fade">
+          <section v-if="reviewMd" class="panel">
+            <div class="panel-head">
+              <span><span class="hl">//</span> 评审报告</span>
+              <button class="copy-btn" @click="copyReport">{{ copied ? '已复制 ✓' : '复制报告' }}</button>
+            </div>
+            <article class="markdown-body" v-html="renderedReview"></article>
+          </section>
+        </transition>
+
+        <div v-if="!started" class="idle-box">
+          <div class="idle-deco">▚▚▚▚ ▞▞▞▞ ▚▚▚▚ ▞▞▞▞ ▚▚▚▚</div>
+          <div><span class="prompt">$</span> 等待目标输入 …</div>
+          <div style="margin-top:4px;">在左侧粘贴 GitLab MR 链接，点击「执行评审」</div>
+          <div class="idle-feats">
+            <div><b>01</b>自动解析链接，拉取 MR 元信息与变更 Diff</div>
+            <div><b>02</b>本机 opencode CLI 对 Diff 执行 AI 评审</div>
+            <div><b>03</b>SSE 实时回传进度，报告仅页面展示不回写</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer>由本机 <b>OPENCODE CLI</b> 驱动 · SSE 实时流水线 · 只读展示，不回写 GitLab</footer>
+    <transition name="fade"><div v-if="toast" class="toast">{{ toast }}</div></transition>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
+
+const MR_RE = /^https?:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/i;
+
+const STEP_DEFS = [
+  { id: 'parse',    label: '解析链接', name: '校验并提取 MR 地址' },
+  { id: 'fetch_mr', label: '获取信息', name: '读取 MR 标题、作者与分支' },
+  { id: 'diff',     label: '拉取差异', name: '获取变更文件与 Diff 内容' },
+  { id: 'analyze',  label: 'AI 分析',  name: '调用本机 opencode 评审 Diff' },
+  { id: 'report',   label: '生成报告', name: '整理为 Markdown 评审报告' },
+];
+
+createApp({
+  setup() {
+    const mrUrl = ref('');
+    const started = ref(false);
+    const running = ref(false);
+    const error = ref('');
+    const toast = ref('');
+    const copied = ref(false);
+    const cfg = reactive({ mock: true, model: 'auto', timeoutMs: 300000 });
+
+    const steps = reactive(STEP_DEFS.map((s) => ({ ...s, status: 'pending', detail: '', ms: null })));
+    const logs = ref([]);
+    const mrInfo = ref(null);
+    const fileData = ref(null);
+    const reviewMd = ref('');
+    const termEl = ref(null);
+    const rightEl = ref(null);
+    const history = ref([]);
+    const HIST_KEY = 'oc-review-history';
+
+    let es = null;
+    let clock = null;
+    const elapsedMs = ref(0);
+    const analyzeSec = ref(0);
+    const elapsedText = computed(() => {
+      const s = Math.floor(elapsedMs.value / 1000);
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    });
+
+    const anyError = computed(() => steps.some((s) => s.status === 'error'));
+    const allDone = computed(() => steps.every((s) => s.status === 'done'));
+    const statusBadge = computed(() =>
+      running.value ? 'running' : error.value || anyError.value ? 'fail' : allDone.value ? 'ok' : 'idle'
+    );
+    const statusText = computed(() =>
+      running.value ? '运行中' : error.value || anyError.value ? '失败' : allDone.value ? '已完成' : '待机'
+    );
+    const STATE_MAP = { opened: '进行中', merged: '已合并', closed: '已关闭', locked: '已锁定' };
+    const stateCn = computed(() => (mrInfo.value ? STATE_MAP[mrInfo.value.state] || mrInfo.value.state : ''));
+
+    const progressPct = computed(() => {
+      if (!started.value) return 0;
+      const done = steps.filter((s) => s.status === 'done').length;
+      const active = steps.some((s) => s.status === 'active') ? 0.5 : 0;
+      return Math.min(100, Math.round(((done + active) / steps.length) * 100));
+    });
+
+    function loadHistory() {
+      try { history.value = JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch { history.value = []; }
+    }
+    function saveHistory(entry) {
+      history.value = [entry, ...history.value.filter((h) => h.url !== entry.url)].slice(0, 8);
+      try { localStorage.setItem(HIST_KEY, JSON.stringify(history.value)); } catch {}
+    }
+    function clearHistory() {
+      history.value = [];
+      localStorage.removeItem(HIST_KEY);
+      showToast('已清空评审历史');
+    }
+    function rerun(h) {
+      if (running.value) return;
+      mrUrl.value = h.url;
+      startReview();
+    }
+
+    const renderedReview = computed(() => {
+      if (!reviewMd.value) return '';
+      return DOMPurify.sanitize(marked.parse(reviewMd.value, { gfm: true, breaks: true }));
+    });
+
+    function nowStr() {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+    function classify(text) {
+      if (/失败|错误|超时|error|not found|无效/i.test(text)) return 'err';
+      if (/^\[(模拟|opencode)\]/.test(text)) return 'sys';
+      if (/完成|成功/i.test(text)) return 'sys';
+      return '';
+    }
+    function pushLog(text) {
+      logs.value.push({ time: nowStr(), text, type: classify(text) });
+      nextTick(() => {
+        const el = termEl.value;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    }
+    function setStage(id, status, extra = {}) {
+      const st = steps.find((s) => s.id === id);
+      if (!st) return;
+      st.status = status;
+      if (extra.detail !== undefined) st.detail = extra.detail;
+      if (extra.ms !== undefined) st.ms = extra.ms;
+    }
+    function resetAll() {
+      error.value = '';
+      reviewMd.value = '';
+      mrInfo.value = null;
+      fileData.value = null;
+      logs.value = [];
+      analyzeSec.value = 0;
+      elapsedMs.value = 0;
+      steps.forEach((s) => Object.assign(s, { status: 'pending', detail: '', ms: null }));
+    }
+    function highlightCode() {
+      nextTick(() => {
+        document.querySelectorAll('.markdown-body pre code').forEach((el) => {
+          try { hljs.highlightElement(el); } catch {}
+        });
+      });
+    }
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.value = msg;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => (toast.value = ''), 1600);
+    }
+
+    async function checkCfg() {
+      try {
+        const r = await fetch('/api/health');
+        Object.assign(cfg, await r.json());
+      } catch {}
+    }
+
+    function fillExample() {
+      if (!running.value) mrUrl.value = 'https://gitlab.example.com/jms/jms-demo-project/-/merge_requests/42';
+    }
+
+    function startReview() {
+      if (running.value) return;
+      if (!MR_RE.test(mrUrl.value)) {
+        error.value = '无法识别 MR 链接。正确格式：https://gitlab.example.com/group/project/-/merge_requests/123';
+        return;
+      }
+      resetAll();
+      started.value = true;
+      running.value = true;
+      nextTick(() => { if (rightEl.value) rightEl.value.scrollTop = 0; });
+      clock = setInterval(() => (elapsedMs.value += 250), 250);
+
+      es = new EventSource(`/api/review/stream?url=${encodeURIComponent(mrUrl.value)}`);
+
+      es.addEventListener('stage', (e) => {
+        const d = JSON.parse(e.data);
+        setStage(d.id, d.status, d);
+        if (d.status === 'done') {
+          const nm = steps.find((s) => s.id === d.id)?.label || d.id;
+          pushLog(`完成：${nm}${d.detail ? ' · ' + d.detail : ''}`);
+        }
+        if (d.status === 'active' && d.id === 'analyze') analyzeSec.value = 0;
+      });
+      es.addEventListener('log', (e) => pushLog(JSON.parse(e.data).text));
+      es.addEventListener('mr', (e) => (mrInfo.value = JSON.parse(e.data)));
+      es.addEventListener('files', (e) => (fileData.value = JSON.parse(e.data)));
+      es.addEventListener('analyze_tick', (e) => (analyzeSec.value = JSON.parse(e.data).seconds));
+      es.addEventListener('result', (e) => {
+        const d = JSON.parse(e.data);
+        reviewMd.value = d.review || '';
+        highlightCode();
+        if (mrInfo.value) {
+          saveHistory({
+            url: mrUrl.value,
+            iid: mrInfo.value.iid,
+            title: mrInfo.value.title,
+            time: nowStr().slice(0, 5),
+          });
+        }
+        nextTick(() => {
+          if (rightEl.value) rightEl.value.scrollTo({ top: rightEl.value.scrollHeight, behavior: 'smooth' });
+        });
+      });
+      es.addEventListener('error', (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          if (d && d.message) error.value = d.message;
+        } catch {}
+      });
+      es.addEventListener('done', () => finish());
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) {
+          finish();
+          if (!reviewMd.value && !error.value) error.value = '与服务的连接中断';
+        }
+      };
+    }
+
+    function finish() {
+      if (es) { es.close(); es = null; }
+      clearInterval(clock);
+      running.value = false;
+    }
+
+    async function copyReport() {
+      if (!reviewMd.value) return;
+      try {
+        await navigator.clipboard.writeText(reviewMd.value);
+        copied.value = true;
+        showToast('报告已复制到剪贴板');
+        setTimeout(() => (copied.value = false), 1500);
+      } catch {
+        showToast('复制失败，请手动选择文本');
+      }
+    }
+
+    onMounted(() => {
+      checkCfg();
+      loadHistory();
+      if (!mrUrl.value) {
+        mrUrl.value = 'https://gitlab.example.com/jmsmy/jmsmy-servicequality-web-front/-/merge_requests/260';
+      }
+    });
+
+    return {
+      mrUrl, started, running, error, toast, copied, cfg,
+      steps, logs, mrInfo, fileData, reviewMd, termEl, rightEl,
+      elapsedText, analyzeSec, statusBadge, statusText, stateCn, renderedReview,
+      history, progressPct, clearHistory, rerun,
+      fillExample, startReview, copyReport,
+    };
+  },
+}).mount('#app');
+</script>
+</body>
+</html>
