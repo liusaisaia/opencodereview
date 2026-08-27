@@ -384,7 +384,7 @@
         </div>
       </div>
       <div class="top-meta">
-        <span><i class="led" :class="cfg.mock ? 'demo' : 'live'"></i>GITLAB [<b>{{ cfg.mock ? '演示' : '已连接' }}</b>]</span>
+        <span><i class="led" :class="cfg.mock ? 'demo' : 'live'"></i>BACKEND [<b>{{ cfg.mock ? '离线' : '已连接' }}</b>]</span>
         <span>模型 <b>{{ cfg.model === 'auto' ? '自动' : cfg.model }}</b></span>
         <span>超时 <b>{{ Math.round(cfg.timeoutMs / 1000) }}s</b></span>
       </div>
@@ -403,7 +403,7 @@
               type="text"
               v-model.trim="mrUrl"
               @keyup.enter="startReview"
-              placeholder="https://gitlab.example.com/group/project/-/merge_requests/123"
+              placeholder="https://code.jms.com/group/project/-/merge_requests/123"
               spellcheck="false"
               :disabled="running"
             />
@@ -416,19 +416,19 @@
             {{ running ? '评审中…' : '执行评审' }} <kbd v-if="!running">⏎ 回车</kbd>
           </button>
           <div class="meta-table">
-            <div class="meta-row"><span class="k">引擎</span><span class="v on">opencode CLI（本机）</span></div>
-            <div class="meta-row"><span class="k">模式</span><span class="v" :class="{ on: !cfg.mock }">{{ cfg.mock ? '演示 — 未配置 GITLAB_TOKEN' : '在线 — 真实 GitLab API' }}</span></div>
-            <div class="meta-row"><span class="k">输出</span><span class="v">页面展示（不回写 GitLab）</span></div>
+            <div class="meta-row"><span class="k">引擎</span><span class="v on">Dify AI（DeepSeek V3.1）</span></div>
+            <div class="meta-row"><span class="k">模式</span><span class="v" :class="{ on: !cfg.mock }">{{ cfg.mock ? '离线 - 后端不可达' : '在线 - NestJS 评审服务' }}</span></div>
+            <div class="meta-row"><span class="k">输出</span><span class="v">页面展示 + 落库评审列表</span></div>
           </div>
         </section>
 
         <section class="panel notes">
           <div class="panel-head"><span><span class="hl">//</span> 说明</span></div>
           <ul>
-            <li>后端自动调用 GitLab API 拉取 MR 元信息与 unified diff</li>
-            <li>Diff 超大时按 160KB 截断，避免超出模型上下文</li>
-            <li>评审由本机 opencode 执行，进度实时回传本页面</li>
-            <li>配置方法见项目根目录 <b>.env.example</b></li>
+            <li>后端服务（NestJS）自动调用 GitLab API 拉取 MR 元信息与 diff</li>
+            <li>复用 codeReview 服务 Dify AI 链路：分批分析 + 上下文增强</li>
+            <li>评审结果实时回传本页面，并保存至评审列表（source=manual）</li>
+            <li>GitLab 凭证由后端统一配置，页面无需个人 Token</li>
           </ul>
         </section>
 
@@ -547,14 +547,14 @@
           <div style="margin-top:4px;">在左侧粘贴 GitLab MR 链接，点击「执行评审」</div>
           <div class="idle-feats">
             <div><b>01</b>自动解析链接，拉取 MR 元信息与变更 Diff</div>
-            <div><b>02</b>本机 opencode CLI 对 Diff 执行 AI 评审</div>
-            <div><b>03</b>SSE 实时回传进度，报告仅页面展示不回写</div>
+            <div><b>02</b>Dify AI（DeepSeek）对 Diff 执行代码评审</div>
+            <div><b>03</b>SSE 实时回传进度，报告落库接入评审列表</div>
           </div>
         </div>
       </section>
     </div>
 
-    <footer>由本机 <b>OPENCODE CLI</b> 驱动 · SSE 实时流水线 · 只读展示，不回写 GitLab</footer>
+    <footer>由 <b>NestJS 评审服务 + Dify AI</b> 驱动 · SSE 实时流水线 · 结果落库，不回写 GitLab</footer>
     <transition name="fade"><div v-if="toast" class="toast">{{ toast }}</div></transition>
   </div>
 </div>
@@ -566,13 +566,16 @@
 <script>
 const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
 
+// NestJS 评审服务地址（yl-jis-sqs-cr-pub-front），同机部署时可用相对路径
+const API_BASE = 'http://localhost:11288/api/codeReview';
+
 const MR_RE = /^https?:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/i;
 
 const STEP_DEFS = [
   { id: 'parse',    label: '解析链接', name: '校验并提取 MR 地址' },
   { id: 'fetch_mr', label: '获取信息', name: '读取 MR 标题、作者与分支' },
   { id: 'diff',     label: '拉取差异', name: '获取变更文件与 Diff 内容' },
-  { id: 'analyze',  label: 'AI 分析',  name: '调用本机 opencode 评审 Diff' },
+  { id: 'analyze',  label: 'AI 分析',  name: '调用 Dify AI 评审 Diff' },
   { id: 'report',   label: '生成报告', name: '整理为 Markdown 评审报告' },
 ];
 
@@ -584,7 +587,7 @@ createApp({
     const error = ref('');
     const toast = ref('');
     const copied = ref(false);
-    const cfg = reactive({ mock: true, model: 'auto', timeoutMs: 300000 });
+    const cfg = reactive({ mock: true, model: 'DeepSeek V3.1', timeoutMs: 120000 });
 
     const steps = reactive(STEP_DEFS.map((s) => ({ ...s, status: 'pending', detail: '', ms: null })));
     const logs = ref([]);
@@ -697,19 +700,20 @@ createApp({
 
     async function checkCfg() {
       try {
-        const r = await fetch('/api/health');
-        Object.assign(cfg, await r.json());
+        // 探测 NestJS 评审服务可达性（statistics 为无参 GET）
+        const r = await fetch(`${API_BASE}/statistics`);
+        if (r.ok) cfg.mock = false;
       } catch {}
     }
 
     function fillExample() {
-      if (!running.value) mrUrl.value = 'https://gitlab.example.com/jms/jms-demo-project/-/merge_requests/42';
+      if (!running.value) mrUrl.value = 'https://code.jms.com/jms/jms-demo-project/-/merge_requests/42';
     }
 
     function startReview() {
       if (running.value) return;
       if (!MR_RE.test(mrUrl.value)) {
-        error.value = '无法识别 MR 链接。正确格式：https://gitlab.example.com/group/project/-/merge_requests/123';
+        error.value = '无法识别 MR 链接。正确格式：https://code.jms.com/group/project/-/merge_requests/123';
         return;
       }
       resetAll();
@@ -718,7 +722,7 @@ createApp({
       nextTick(() => { if (rightEl.value) rightEl.value.scrollTop = 0; });
       clock = setInterval(() => (elapsedMs.value += 250), 250);
 
-      es = new EventSource(`/api/review/stream?url=${encodeURIComponent(mrUrl.value)}`);
+      es = new EventSource(`${API_BASE}/review/stream?url=${encodeURIComponent(mrUrl.value)}`);
 
       es.addEventListener('stage', (e) => {
         const d = JSON.parse(e.data);
@@ -786,7 +790,7 @@ createApp({
       checkCfg();
       loadHistory();
       if (!mrUrl.value) {
-        mrUrl.value = 'https://gitlab.example.com/jmsmy/jmsmy-servicequality-web-front/-/merge_requests/260';
+        mrUrl.value = 'https://code.jms.com/jmsmy/jmsmy-servicequality-web-front/-/merge_requests/260';
       }
     });
 
